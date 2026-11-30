@@ -72,12 +72,12 @@ const StorageService = {
     return this.currentUser;
   },
 
-  async prepopulatedLogin(accountId) {
+  async prepopulatedLogin(accountId, key) {
     const res = await fetch('/api/demo-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ accountId })
+      body: JSON.stringify({ accountId, key })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -267,10 +267,11 @@ const RecipeManager = {
       'lb', 'lbs', 'pound', 'pounds', 'oz', 'ounce', 'ounces',
       'tbsp', 'tablespoon', 'tablespoons', 'tsp', 'teaspoon', 'teaspoons',
       'cup', 'cups', 'clove', 'cloves', 'bunch', 'bunches', 'can', 'cans',
-      'pinch', 'dash', 'g', 'kg', 'ml', 'l', 'slice', 'slices', 'piece', 'pieces'
+      'pinch', 'dash', 'g', 'kg', 'ml', 'l', 'slice', 'slices', 'piece', 'pieces',
+      'c', 'tbs', 'qt', 'pt', 'stick', 'sticks', 'pkg'
     ];
 
-    const match = clean.match(/^(\d+(?:\.\d+)?|\d+\/\d+)?\s*(.*)$/);
+    const match = clean.match(/^(\d+\/\d+|\d+(?:\.\d+)?)?\s*(.*)$/);
     let quantity = null;
     let remainder = clean;
 
@@ -504,6 +505,50 @@ const RecipeManager = {
       });
     }
 
+    this.touchRecipeTimestamp(rId);
+    StorageService.commit();
+  },
+
+  // Edit an existing ingredient line in place (keeps its spot in the list)
+  updateIngredientLine(recipeId, ingredientId, rawLine) {
+    const rId = Number(recipeId);
+    const iId = Number(ingredientId);
+    const row = StorageService.db.recipe_ingredient.find(
+      ri => ri.recipe_id === rId && ri.ingredient_id === iId
+    );
+    if (!row) return;
+
+    const parsed = this.parseIngredientString(rawLine);
+    if (!parsed) {
+      this.removeIngredientFromRecipe(rId, iId); // cleared the box = remove the line
+      return;
+    }
+
+    let ing = StorageService.db.ingredient.find(
+      i => i.ingredient_name.toLowerCase() === parsed.ingredient_name.toLowerCase()
+    );
+    if (!ing) {
+      ing = {
+        ingredient_id: StorageService.nextId('ingredient', 'ingredient_id'),
+        ingredient_name: parsed.ingredient_name
+      };
+      StorageService.db.ingredient.push(ing);
+    }
+
+    // Same ingredient already listed on another line: update that line and drop this one
+    const duplicate = StorageService.db.recipe_ingredient.find(
+      ri => ri.recipe_id === rId && ri.ingredient_id === ing.ingredient_id && ri !== row
+    );
+    if (duplicate) {
+      duplicate.quantity = parsed.quantity;
+      duplicate.unit = parsed.unit;
+      this.removeIngredientFromRecipe(rId, iId);
+      return;
+    }
+
+    row.ingredient_id = ing.ingredient_id;
+    row.quantity = parsed.quantity;
+    row.unit = parsed.unit;
     this.touchRecipeTimestamp(rId);
     StorageService.commit();
   },
@@ -798,17 +843,43 @@ const UI = {
     return false;
   },
 
+  togglePresenterLogin() {
+    const panel = document.getElementById('presenter-panel');
+    const toggle = document.getElementById('presenter-toggle');
+    const opening = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !opening);
+    toggle.setAttribute('aria-expanded', String(opening));
+    if (opening) document.getElementById('presenter-password').focus();
+  },
+
+  showPresenterStatus(msg, isError) {
+    const el = document.getElementById('presenter-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    el.classList.toggle('text-danger', Boolean(isError));
+  },
+
   async handlePrepopulatedLogin(accountId) {
-    this.showLoginStatus('Loading demo kitchen...', false);
+    const input = document.getElementById('presenter-password');
+    const key = input ? input.value : '';
+    if (!key) {
+      this.showPresenterStatus('Enter the team password first.', true);
+      if (input) input.focus();
+      return;
+    }
+    this.showPresenterStatus('Opening notebook...', false);
     try {
-      await StorageService.prepopulatedLogin(accountId);
+      await StorageService.prepopulatedLogin(accountId, key);
+      if (input) input.value = '';
+      document.getElementById('presenter-status').classList.add('hidden');
       this.selectedTagFilterId = null;
       this.searchQuery = '';
       this.currentView = 'recipes';
       this.syncScreenVisibility();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      this.showLoginStatus(err.message || 'Could not load demo kitchen.', true);
+      this.showPresenterStatus(err.message || 'Could not open the notebook.', true);
     }
   },
 
@@ -831,6 +902,7 @@ const UI = {
           ${this.esc((user.name || '?').charAt(0).toUpperCase())}
         </span>
         <span class="hidden md:inline">${this.esc(user.name)}</span>
+        ${user.isPrepopulated ? '<span class="presenter-pill">Presenter</span>' : ''}
       </button>
     `;
   },
@@ -841,7 +913,7 @@ const UI = {
     if (sub && StorageService.currentUser) {
       const u = StorageService.currentUser;
       sub.textContent = u.isPrepopulated
-        ? `Signed in to prepopulated account: ${u.name}`
+        ? `Presenter: editing the original ${u.name} notebook. Changes are saved for everyone.`
         : `Signed in as ${u.name} (24-hour guest session)`;
     }
     if (modal) modal.classList.remove('hidden');
@@ -905,6 +977,8 @@ const UI = {
   },
 
   switchTab(tabName) {
+    this.scanReview = null;
+    this.scaleState = null;
     this.cleanupEmptyActiveRecipe();
     this.currentView = tabName;
     this.render();
@@ -928,11 +1002,103 @@ const UI = {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    this.scanReview = null;
+    if (!this.scaleState || this.scaleState.recipeId !== Number(recipeId)) this.scaleState = null;
     this.activeRecipeId = Number(recipeId);
     this.isNewRecipeMode = false;
     this.currentView = 'recipe-view';
     this.render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  // =====================================================================
+  // SAVING A NEW RECIPE: whisking bowl while the save reaches the cloud
+  // =====================================================================
+  // Hop the whisk back into the R from wherever it is mid-stir
+  sendWhiskHome(scene) {
+    const whisk = scene && scene.querySelector('.bowl-whisk-r');
+    const logo = scene && scene.querySelector('.bowl-logo');
+    if (!whisk) return Promise.resolve();
+    const current = getComputedStyle(whisk).transform;
+    const logoNow = logo ? getComputedStyle(logo).transform : 'none';
+    whisk.style.animation = 'none';
+    whisk.style.transform = current === 'none' ? '' : current;
+    if (logo) { logo.style.animation = 'none'; logo.style.transform = logoNow === 'none' ? '' : logoNow; }
+    scene.querySelectorAll('.bowl-splash').forEach(el => { el.style.animation = 'none'; el.style.opacity = '0'; });
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion || !whisk.animate) {
+      whisk.style.transform = '';
+      if (logo) logo.style.transform = '';
+      return Promise.resolve();
+    }
+    if (logo) logo.animate([{ transform: logoNow }, { transform: 'none' }], { duration: 200, fill: 'forwards' });
+    const hop = whisk.animate([
+      { transform: current },
+      { transform: 'translate(36px, -52px) rotate(70deg)', offset: 0.55 },
+      { transform: 'translate(0px, 0px) rotate(0deg)' }
+    ], { duration: 450, easing: 'ease-in-out', fill: 'forwards' });
+    return hop.finished.catch(() => {});
+  },
+
+  bowlSceneHTML() {
+    return `<div class="bowl-scene">
+        <svg class="bowl-back" viewBox="0 0 220 200" aria-hidden="true">
+          <ellipse cx="110" cy="124" rx="100" ry="20" fill="#F4DDB8" stroke="#C2410C" stroke-width="6"/>
+          <ellipse cx="110" cy="126" rx="86" ry="13" fill="#EFCF9E"/>
+        </svg>
+        <div class="bowl-clip">
+          <img class="bowl-logo" src="RecipME-R-nowhisk.png" alt="">
+          <img class="bowl-whisk-r" src="RecipME-whisk.png" alt="">
+        </div>
+        <svg class="bowl-front" viewBox="0 0 220 200" aria-hidden="true">
+          <ellipse cx="110" cy="196" rx="42" ry="6" fill="#9A3412"/>
+          <path d="M10 124 A100 20 0 0 0 210 124 Q 206 192 110 196 Q 14 192 10 124 Z" fill="#C2410C"/>
+          <path d="M10 124 A100 20 0 0 0 210 124" fill="none" stroke="#9A3412" stroke-width="3"/>
+          <path d="M34 156 Q 110 178 186 156" fill="none" stroke="#F6D9BC" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+        </svg>
+        <span class="bowl-splash s1"></span>
+        <span class="bowl-splash s2"></span>
+        <span class="bowl-splash s3"></span>
+      </div>`;
+  },
+
+  async finishRecipe(recipeId) {
+    const id = Number(recipeId);
+    // Editing an existing recipe, or an empty draft: go straight to the recipe page as before
+    if (!this.isNewRecipeMode || RecipeManager.isRecipeEmpty(id)) {
+      this.openRecipeView(id);
+      return;
+    }
+    if (this.finishing) return;
+    this.finishing = true;
+
+    const overlay = document.getElementById('whisk-overlay');
+    const sceneHost = document.getElementById('whisk-overlay-scene');
+    const text = document.getElementById('whisk-overlay-text');
+    sceneHost.innerHTML = this.bowlSceneHTML();
+    const scene = sceneHost.querySelector('.bowl-scene');
+    scene.classList.add('is-whisking');
+    text.textContent = 'Saving your recipe…';
+    text.classList.remove('is-saved');
+    overlay.classList.remove('hidden');
+
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const minTime = reduceMotion ? 500 : 1400;
+    await Promise.all([
+      StorageService.flushPendingSave(),
+      new Promise(resolve => setTimeout(resolve, minTime))
+    ]);
+
+    await this.sendWhiskHome(scene);
+    scene.classList.remove('is-whisking');
+    text.textContent = 'Recipe saved!';
+    text.classList.add('is-saved');
+    await new Promise(resolve => setTimeout(resolve, reduceMotion ? 300 : 650));
+
+    overlay.classList.add('hidden');
+    sceneHost.innerHTML = '';
+    this.finishing = false;
+    this.openRecipeView(id);
   },
 
   startNewBlankRecipe() {
@@ -945,6 +1111,274 @@ const UI = {
     if (newRecipe) {
       this.openRecipeEditor(newRecipe.recipe_id, true);
     }
+  },
+
+  // =====================================================================
+  // SCAN A RECIPE: photo of a handwritten recipe -> new recipe to review
+  // =====================================================================
+  scanAbort: null,
+  scanReview: null, // { recipeId, photo } for the review note in the editor
+
+  openScanPicker() {
+    const input = document.getElementById('scan-recipe-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  },
+
+  // Handwriting needs more detail than dish photos, so keep up to 1600px
+  compressScanPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('not an image'));
+        img.onload = () => {
+          const maxDim = 1600;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  },
+
+  setScanModalState(state, message = '') {
+    const title = document.getElementById('scan-modal-title');
+    const desc = document.getElementById('scan-modal-desc');
+    const progress = document.getElementById('scan-modal-progress');
+    const actions = document.getElementById('scan-modal-actions');
+    const choice = document.getElementById('scan-modal-choice');
+    const cancel = document.getElementById('scan-modal-cancel');
+    choice.classList.add('hidden');
+    if (state === 'choice') {
+      const lang = message || 'another language';
+      title.textContent = `This recipe is in ${lang}`;
+      desc.textContent = 'How would you like to save it?';
+      desc.classList.remove('text-danger');
+      desc.classList.add('text-muted');
+      document.getElementById('scan-choice-keep').textContent = `Keep it in ${lang}`;
+      progress.classList.add('hidden');
+      actions.classList.add('hidden');
+      choice.classList.remove('hidden');
+      cancel.textContent = 'Cancel';
+    } else if (state === 'reading') {
+      title.textContent = 'Reading your recipe';
+      desc.textContent = 'This usually takes 10 to 20 seconds.';
+      desc.classList.remove('text-danger');
+      desc.classList.add('text-muted');
+      progress.classList.remove('hidden');
+      actions.classList.add('hidden');
+      cancel.textContent = 'Cancel';
+    } else {
+      title.textContent = 'We could not read that photo';
+      desc.textContent = message;
+      desc.classList.remove('text-muted');
+      desc.classList.add('text-danger');
+      progress.classList.add('hidden');
+      actions.classList.remove('hidden');
+      cancel.textContent = 'Close';
+    }
+  },
+
+  closeScanModal() {
+    const modal = document.getElementById('scan-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  cancelScan() {
+    if (this.scanAbort) this.scanAbort.abort();
+    this.scanAbort = null;
+    this.scanPending = null;
+    this.closeScanModal();
+  },
+
+  async handleScanPhotoChosen(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    const modal = document.getElementById('scan-modal');
+    const preview = document.getElementById('scan-modal-preview');
+    modal.classList.remove('hidden');
+    this.setScanModalState('reading');
+
+    let photo;
+    try {
+      photo = await this.compressScanPhoto(file);
+    } catch (err) {
+      this.setScanModalState('error', 'That file is not a photo. Choose a JPG or PNG picture of the recipe.');
+      return;
+    }
+    preview.src = photo;
+    this.runScan(photo);
+  },
+
+  scanPending: null, // { photo, recipe, translation } while the cook picks a language
+
+  async runScan(photo) {
+    const modal = document.getElementById('scan-modal');
+    const preview = document.getElementById('scan-modal-preview');
+    modal.classList.remove('hidden');
+    preview.src = photo;
+    this.setScanModalState('reading');
+
+    if (this.scanAbort) this.scanAbort.abort();
+    const controller = new AbortController();
+    this.scanAbort = controller;
+
+    try {
+      const res = await fetch('/api/scan-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ image: photo }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data.recipe) {
+        this.setScanModalState('error', data.error || 'Something went wrong. Try again in a moment.');
+        return;
+      }
+      this.scanAbort = null;
+      if (data.translation) {
+        // Card is in another language: let the cook choose before anything is saved
+        this.scanPending = { photo, recipe: data.recipe, translation: data.translation };
+        this.setScanModalState('choice', data.recipe.original_language);
+        return;
+      }
+      this.closeScanModal();
+      this.createRecipeFromScan(data.recipe, photo, null);
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      this.setScanModalState('error', 'Could not reach the recipe reader. Check your connection and try again.');
+    }
+  },
+
+  // Turn "1 1/2 cups" or "1½ cups" into "1.5 cups" so the ingredient parser reads the amount
+  normalizeScannedAmount(line) {
+    const symbols = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 0.33, '⅔': 0.67, '⅛': 0.125 };
+    let text = String(line || '').trim();
+    text = text.replace(/^(\d+)?\s*([¼½¾⅓⅔⅛])/, (m, whole, sym) => String((Number(whole) || 0) + symbols[sym]));
+    text = text.replace(/^(\d+)\s+(\d+)\/(\d+)/, (m, whole, num, den) =>
+      Number(den) ? String(Number((Number(whole) + Number(num) / Number(den)).toFixed(2))) : m
+    );
+    return text;
+  },
+
+  chooseScanVersion(which) {
+    const pending = this.scanPending;
+    if (!pending) return;
+    this.scanPending = null;
+    this.closeScanModal();
+    const versions = { original: pending.recipe, english: pending.translation };
+    this.createRecipeFromScan(versions[which], pending.photo, { versions, showing: which });
+  },
+
+  // versionInfo: null for English cards, or { versions: {original, english}, showing }
+  createRecipeFromScan(scanned, photo, versionInfo) {
+    const recipe = RecipeManager.createBlankRecipe();
+    const id = recipe.recipe_id;
+
+    RecipeManager.updateRecipeField(id, 'recipe_title', scanned.title || 'Scanned recipe');
+    if (scanned.description) RecipeManager.updateRecipeField(id, 'description', scanned.description);
+    if (scanned.prep_time_min) RecipeManager.updateRecipeField(id, 'prep_time_min', scanned.prep_time_min);
+    if (scanned.cook_time_min) RecipeManager.updateRecipeField(id, 'cook_time_min', scanned.cook_time_min);
+    if (scanned.servings) RecipeManager.updateRecipeField(id, 'servings', scanned.servings);
+
+    (scanned.ingredients || []).forEach(line => {
+      RecipeManager.addIngredientToRecipe(id, this.normalizeScannedAmount(line));
+    });
+    (scanned.steps || []).forEach(step => {
+      RecipeManager.addStepToRecipe(id, step);
+    });
+
+    // The original photo stays in memory only (not saved) so the cook can compare while fixing typos
+    this.scanReview = {
+      recipeId: id,
+      photo,
+      showFull: false,
+      language: scanned.original_language || 'English',
+      versionInfo
+    };
+    this.openRecipeEditor(id, true);
+  },
+
+  toggleScanOriginal() {
+    if (!this.scanReview) return;
+    this.scanReview.showFull = !this.scanReview.showFull;
+    this.render();
+  },
+
+  switchScanLanguage() {
+    const review = this.scanReview;
+    if (!review || !review.versionInfo) return;
+    const info = review.versionInfo;
+    const next = info.showing === 'english' ? 'original' : 'english';
+    RecipeManager.deleteRecipe(review.recipeId);
+    this.createRecipeFromScan(info.versions[next], review.photo, { versions: info.versions, showing: next });
+  },
+
+  dismissScanReview() {
+    this.scanReview = null;
+    this.render();
+  },
+
+  buildScanReviewNoteHTML(recipeId) {
+    const review = this.scanReview;
+    if (!review || review.recipeId !== Number(recipeId)) return '';
+    const lang = this.esc(review.language);
+    let languageLine = '';
+    let languageButton = '';
+    if (review.versionInfo && review.versionInfo.showing === 'english') {
+      languageLine = `<span class="scan-lang-pill">Translated from ${lang}</span>`;
+      languageButton = `<button type="button" onclick="UI.switchScanLanguage()" class="text-small underline hover:text-ink">Switch back to ${lang}</button>`;
+    } else if (review.versionInfo) {
+      languageLine = `<span class="scan-lang-pill">Kept in ${lang}</span>`;
+      languageButton = `<button type="button" onclick="UI.switchScanLanguage()" class="text-small underline hover:text-ink">Translate to English</button>`;
+    }
+    return `
+      <div class="space-y-3">
+        <div class="scan-review-note">
+          <img src="${review.photo}" alt="Your recipe photo" onclick="UI.toggleScanOriginal()" title="Show the full photo">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-body font-semibold">Filled in from your photo</p>
+              ${languageLine}
+            </div>
+            <p class="text-small mt-0.5">
+              Handwriting is tricky, so check each ingredient and step against your card.
+              Words marked [?] were hard to read.
+            </p>
+            <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+              ${languageButton}
+              <button type="button" onclick="UI.toggleScanOriginal()" class="text-small underline hover:text-ink">
+                ${review.showFull ? 'Hide photo' : 'Show full photo'}
+              </button>
+              <button type="button" onclick="UI.dismissScanReview()" class="text-small underline hover:text-ink">
+                Looks good, hide this
+              </button>
+            </div>
+          </div>
+        </div>
+        ${review.showFull ? `
+          <div class="rounded-xl overflow-hidden border border-stone-200 bg-stone-100">
+            <img src="${review.photo}" alt="Your recipe photo, full size" class="w-full max-h-[70vh] object-contain">
+          </div>
+        ` : ''}
+      </div>
+    `;
   },
 
   render() {
@@ -1002,9 +1436,14 @@ const UI = {
                 </button>
               ` : ''}
             </div>
-            <button onclick="UI.startNewBlankRecipe()" class="btn-main sm:hidden">
-              + New recipe
-            </button>
+            <div class="grid grid-cols-2 gap-3 sm:hidden">
+              <button onclick="UI.startNewBlankRecipe()" class="btn-main">
+                + New recipe
+              </button>
+              <button onclick="UI.openScanPicker()" class="btn-secondary">
+                Scan recipe
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1033,6 +1472,7 @@ const UI = {
             <p class="text-small max-w-md mx-auto">Add your first recipe or jot down a quick cooking idea in the Ideas tab—everything saves live to Cloudflare D1.</p>
             <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
               <button onclick="UI.startNewBlankRecipe()" class="btn-main">+ Add your first recipe</button>
+              <button onclick="UI.openScanPicker()" class="btn-secondary">Scan a handwritten recipe</button>
               <button onclick="UI.switchTab('ideas')" class="btn-secondary">Capture a cooking idea</button>
             </div>
           </div>
@@ -1297,11 +1737,13 @@ const UI = {
               </div>
             </div>
 
-            <button type="button" onclick="UI.openRecipeView(${recipe.recipe_id})" class="btn-main !min-h-[44px] !py-2 !px-6 hidden sm:inline-flex">
+            <button type="button" onclick="UI.finishRecipe(${recipe.recipe_id})" class="btn-main !min-h-[44px] !py-2 !px-6 hidden sm:inline-flex">
               Done
             </button>
           </div>
         </div>
+
+        ${this.buildScanReviewNoteHTML(recipe.recipe_id)}
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           <div class="lg:col-span-5 space-y-6">
@@ -1445,15 +1887,23 @@ const UI = {
 
           <div class="lg:col-span-7 space-y-8 sm:space-y-10 pt-6 lg:pt-0 border-t lg:border-t-0 lg:border-l border-stone-300/70 lg:pl-12">
             <div class="space-y-4">
-              <h2 class="text-heading">Ingredients</h2>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-heading">Ingredients</h2>
+                ${recipe.ingredients.length > 0 ? '<span class="text-small">Tap an ingredient to edit it</span>' : ''}
+              </div>
 
               ${recipe.ingredients.length === 0 ? `
                 <p class="text-small py-2">No ingredients added yet. Type an ingredient below.</p>
               ` : `
                 <ul class="divide-y divide-stone-300/70 border-t border-b border-stone-300/70">
                   ${recipe.ingredients.map(ing => `
-                    <li class="py-3 flex items-center justify-between gap-3">
-                      <span class="text-body flex-1 min-w-0">${this.esc(ing.formatted)}</span>
+                    <li class="py-2.5 flex items-center justify-between gap-2.5 sm:gap-3">
+                      <input type="text"
+                             value="${this.esc(ing.formatted)}"
+                             aria-label="Edit ingredient"
+                             class="recipme-input flex-1 min-w-0"
+                             onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
+                             onchange="UI.handleEditIngredient(${recipe.recipe_id}, ${ing.ingredient_id}, this.value)">
                       <button type="button"
                               onclick="UI.handleRemoveIngredient(${recipe.recipe_id}, ${ing.ingredient_id})"
                               class="w-10 h-10 shrink-0 rounded-lg text-muted hover:text-danger hover:bg-stone-200/60 flex items-center justify-center text-xl"
@@ -1531,7 +1981,7 @@ const UI = {
             </div>
 
             <div class="pt-6 border-t border-stone-300/70 flex justify-end">
-              <button type="button" onclick="UI.openRecipeView(${recipe.recipe_id})" class="btn-main w-full sm:w-auto sm:min-w-[220px]">
+              <button type="button" onclick="UI.finishRecipe(${recipe.recipe_id})" class="btn-main w-full sm:w-auto sm:min-w-[220px]">
                 Done
               </button>
             </div>
@@ -1593,6 +2043,11 @@ const UI = {
     if (refreshedInput) refreshedInput.focus();
   },
 
+  handleEditIngredient(recipeId, ingredientId, newText) {
+    RecipeManager.updateIngredientLine(recipeId, ingredientId, newText);
+    this.render();
+  },
+
   handleRemoveIngredient(recipeId, ingredientId) {
     RecipeManager.removeIngredientFromRecipe(recipeId, ingredientId);
     this.render();
@@ -1643,24 +2098,30 @@ const UI = {
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 800;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxDim || h > maxDim) {
-          if (w > h) {
-            h = Math.round((h * maxDim) / w);
-            w = maxDim;
-          } else {
-            w = Math.round((w * maxDim) / h);
-            h = maxDim;
+        // The database keeps photos up to 350,000 characters, so shrink until it fits
+        const LIMIT = 340000;
+        const attempts = [[800, 0.72], [800, 0.6], [700, 0.55], [600, 0.5], [480, 0.5], [360, 0.45]];
+        let compressed = '';
+        for (const [maxDim, quality] of attempts) {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
           }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          compressed = canvas.toDataURL('image/jpeg', quality);
+          if (compressed.length <= LIMIT) break;
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL('image/jpeg', 0.72);
+        if (compressed.length > LIMIT) return; // extremely unusual; skip rather than save a broken photo
         RecipeManager.updateRecipeField(recipeId, 'photo_path', compressed);
         this.render();
       };
@@ -1759,7 +2220,7 @@ const UI = {
               </div>
               <div>
                 <span class="text-small block">Servings</span>
-                <strong class="text-body font-semibold">${recipe.servings || '-'}</strong>
+                <strong class="text-body font-semibold ${this.getScaleFactor(recipe) !== 1 && recipe.servings ? 'text-primary' : ''}">${this.getScaledServings(recipe) || '-'}</strong>
               </div>
               <div class="col-span-2 sm:col-span-1">
                 <span class="text-small block">Difficulty</span>
@@ -1784,11 +2245,12 @@ const UI = {
               ${recipe.ingredients.length === 0 ? `
                 <p class="text-small">No ingredients listed yet.</p>
               ` : `
+                ${this.buildScalerHTML(recipe)}
                 <ul class="divide-y divide-stone-300/70 border-t border-b border-stone-300/70">
                   ${recipe.ingredients.map(ing => `
                     <li class="py-3 text-body flex items-center gap-3">
                       <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
-                      <span>${this.esc(ing.formatted)}</span>
+                      <span>${this.esc(this.scaledIngredientText(ing, this.getScaleFactor(recipe)))}</span>
                     </li>
                   `).join('')}
                 </ul>
@@ -1804,7 +2266,15 @@ const UI = {
           </div>
 
           <div class="lg:col-span-8 pt-6 lg:pt-0 border-t lg:border-t-0 lg:border-l border-stone-300/70 lg:pl-12 space-y-4">
-            <h2 class="text-heading">Cooking Steps</h2>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 class="text-heading">Cooking Steps</h2>
+              ${recipe.steps.length > 0 ? `
+                <button type="button" onclick="UI.startCookMode(${recipe.recipe_id})" class="btn-main w-full sm:w-auto">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
+                  Start cooking
+                </button>
+              ` : ''}
+            </div>
             ${recipe.steps.length === 0 ? `
               <p class="text-small">No instructions added yet.</p>
             ` : `
@@ -1821,6 +2291,266 @@ const UI = {
             `}
           </div>
         </div>
+      </div>
+    `;
+  },
+
+  // =====================================================================
+  // SERVING SIZE SCALER (display only, never changes the saved recipe)
+  // =====================================================================
+  scaleState: null, // { recipeId, servings } or { recipeId, factor }
+
+  getScaleFactor(recipe) {
+    const st = this.scaleState;
+    if (!st || st.recipeId !== recipe.recipe_id) return 1;
+    if (st.servings && recipe.servings) return st.servings / recipe.servings;
+    return st.factor || 1;
+  },
+
+  getScaledServings(recipe) {
+    const st = this.scaleState;
+    if (st && st.recipeId === recipe.recipe_id && st.servings) return st.servings;
+    return recipe.servings ? Math.round(recipe.servings * this.getScaleFactor(recipe) * 100) / 100 : null;
+  },
+
+  changeServings(recipeId, delta) {
+    const recipe = RecipeManager.getHydratedRecipe(recipeId);
+    if (!recipe || !recipe.servings) return;
+    const current = this.getScaledServings(recipe) || recipe.servings;
+    const next = Math.min(99, Math.max(1, Math.round(current) + delta));
+    this.scaleState = { recipeId: recipe.recipe_id, servings: next };
+    this.render();
+  },
+
+  setScaleFactor(recipeId, factor) {
+    this.scaleState = { recipeId: Number(recipeId), factor };
+    this.render();
+  },
+
+  resetScale() {
+    this.scaleState = null;
+    this.render();
+  },
+
+  // 1.5 -> "1 ½", 0.333 -> "⅓", 2.4 -> "2.4"
+  prettyAmount(n) {
+    if (!Number.isFinite(n)) return '';
+    const fractions = [[0, ''], [1/8, '⅛'], [1/4, '¼'], [1/3, '⅓'], [3/8, '⅜'], [1/2, '½'], [5/8, '⅝'], [2/3, '⅔'], [3/4, '¾'], [7/8, '⅞'], [1, '']];
+    let whole = Math.floor(n);
+    const rest = n - whole;
+    let best = null;
+    fractions.forEach(([value, symbol]) => {
+      if (Math.abs(rest - value) <= 0.04 && (!best || Math.abs(rest - value) < Math.abs(rest - best[0]))) best = [value, symbol];
+    });
+    if (!best) return String(Math.round(n * 100) / 100);
+    if (best[0] === 1) whole += 1;
+    if (!best[1]) return String(whole);
+    return whole > 0 ? `${whole} ${best[1]}` : best[1];
+  },
+
+  scaledIngredientText(ing, factor) {
+    const plural = { cup: 'cups', can: 'cans', stick: 'sticks', clove: 'cloves', slice: 'slices', piece: 'pieces', pinch: 'pinches', lb: 'lbs' };
+    const singular = Object.fromEntries(Object.entries(plural).map(([a, b]) => [b, a]));
+    const parts = [];
+    const qty = ing.quantity === null || ing.quantity === '' || ing.quantity === undefined ? null : Number(ing.quantity);
+    let unit = ing.unit || '';
+    if (qty !== null && Number.isFinite(qty)) {
+      const scaled = qty * factor;
+      parts.push(this.prettyAmount(scaled));
+      const key = unit.toLowerCase();
+      if (scaled > 1 && plural[key]) unit = plural[key];
+      if (scaled <= 1 && singular[key]) unit = singular[key];
+    }
+    if (unit) parts.push(unit);
+    if (ing.ingredient_name) parts.push(ing.ingredient_name);
+    return parts.join(' ').trim();
+  },
+
+  buildScalerHTML(recipe) {
+    const factor = this.getScaleFactor(recipe);
+    const isScaled = Math.abs(factor - 1) > 0.001;
+    const hasAmounts = recipe.ingredients.some(i => i.quantity !== null && i.quantity !== '' && i.quantity !== undefined);
+    if (!hasAmounts) return '';
+
+    if (recipe.servings) {
+      const shown = this.getScaledServings(recipe);
+      return `
+        <div class="scaler">
+          <span class="text-small">Servings</span>
+          <div class="scaler-stepper" role="group" aria-label="Adjust servings">
+            <button type="button" onclick="UI.changeServings(${recipe.recipe_id}, -1)" ${shown <= 1 ? 'disabled' : ''} aria-label="Fewer servings">&minus;</button>
+            <span aria-live="polite">${shown}</span>
+            <button type="button" onclick="UI.changeServings(${recipe.recipe_id}, 1)" ${shown >= 99 ? 'disabled' : ''} aria-label="More servings">+</button>
+          </div>
+          ${isScaled ? `<button type="button" onclick="UI.resetScale()" class="text-small underline hover:text-ink">Reset to ${recipe.servings}</button>` : ''}
+        </div>
+      `;
+    }
+
+    const options = [[0.5, '½×'], [1, '1×'], [2, '2×'], [3, '3×']];
+    return `
+      <div class="scaler">
+        <span class="text-small">Batch size</span>
+        <div class="flex gap-2" role="group" aria-label="Batch size">
+          ${options.map(([value, label]) => `
+            <button type="button" onclick="UI.setScaleFactor(${recipe.recipe_id}, ${value})"
+                    class="scaler-chip ${Math.abs(factor - value) < 0.001 ? 'selected' : ''}">${label}</button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  },
+
+  // =====================================================================
+  // COOK MODE: full screen, one step at a time, screen stays awake
+  // =====================================================================
+  cook: null, // { recipeId, index (0 = gather ingredients), checked: Set, showIngredients }
+  wakeLock: null,
+
+  async requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator) {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+        this.wakeLock.addEventListener('release', () => { this.wakeLock = null; this.renderCookMode(); });
+        this.renderCookMode();
+      }
+    } catch (err) {
+      this.wakeLock = null; // Some browsers or low battery mode say no; cook mode still works
+    }
+  },
+
+  startCookMode(recipeId) {
+    const recipe = RecipeManager.getHydratedRecipe(recipeId);
+    if (!recipe || recipe.steps.length === 0) return;
+    this.cook = { recipeId: recipe.recipe_id, index: recipe.ingredients.length ? 0 : 1, checked: new Set(), showIngredients: false };
+    document.body.classList.add('cook-mode-open');
+    document.getElementById('cook-mode').classList.remove('hidden');
+    this.renderCookMode();
+    this.requestWakeLock();
+    if (!this.cookKeyHandler) {
+      this.cookKeyHandler = (e) => {
+        if (!this.cook) return;
+        if (e.key === 'ArrowRight') this.cookGo(1);
+        if (e.key === 'ArrowLeft') this.cookGo(-1);
+        if (e.key === 'Escape') this.exitCookMode();
+      };
+      document.addEventListener('keydown', this.cookKeyHandler);
+      document.addEventListener('visibilitychange', () => {
+        if (this.cook && document.visibilityState === 'visible' && !this.wakeLock) this.requestWakeLock();
+      });
+    }
+  },
+
+  exitCookMode() {
+    this.cook = null;
+    if (this.wakeLock) { this.wakeLock.release().catch(() => {}); this.wakeLock = null; }
+    document.body.classList.remove('cook-mode-open');
+    const el = document.getElementById('cook-mode');
+    el.classList.add('hidden');
+    el.innerHTML = '';
+  },
+
+  cookGo(delta) {
+    const recipe = this.cook && RecipeManager.getHydratedRecipe(this.cook.recipeId);
+    if (!recipe) return;
+    const first = recipe.ingredients.length ? 0 : 1;
+    const last = recipe.steps.length + 1; // last = "all done" screen
+    this.cook.index = Math.min(last, Math.max(first, this.cook.index + delta));
+    this.cook.showIngredients = false;
+    this.renderCookMode();
+  },
+
+  toggleCookIngredient(i) {
+    if (!this.cook) return;
+    if (this.cook.checked.has(i)) this.cook.checked.delete(i); else this.cook.checked.add(i);
+    this.renderCookMode();
+  },
+
+  toggleCookIngredientsPanel() {
+    if (!this.cook) return;
+    this.cook.showIngredients = !this.cook.showIngredients;
+    this.renderCookMode();
+  },
+
+  renderCookMode() {
+    const el = document.getElementById('cook-mode');
+    if (!this.cook || !el) return;
+    const recipe = RecipeManager.getHydratedRecipe(this.cook.recipeId);
+    if (!recipe) { this.exitCookMode(); return; }
+
+    const factor = this.getScaleFactor(recipe);
+    const servings = this.getScaledServings(recipe);
+    const total = recipe.steps.length;
+    const idx = this.cook.index;
+    const isGather = idx === 0;
+    const isDone = idx === total + 1;
+    const step = !isGather && !isDone ? recipe.steps[idx - 1] : null;
+    const progress = isDone ? 100 : isGather ? 0 : Math.round((idx / (total + 1)) * 100);
+
+    const ingredientList = (checkable) => `
+      <ul class="cook-ingredients">
+        ${recipe.ingredients.map((ing, i) => `
+          <li>
+            ${checkable ? `
+              <button type="button" onclick="UI.toggleCookIngredient(${i})" class="cook-check ${this.cook.checked.has(i) ? 'checked' : ''}" aria-pressed="${this.cook.checked.has(i)}">
+                <span class="cook-box" aria-hidden="true">${this.cook.checked.has(i) ? '&#10003;' : ''}</span>
+                <span>${this.esc(this.scaledIngredientText(ing, factor))}</span>
+              </button>
+            ` : `<span class="cook-dot" aria-hidden="true"></span><span>${this.esc(this.scaledIngredientText(ing, factor))}</span>`}
+          </li>
+        `).join('')}
+      </ul>
+    `;
+
+    let label = '';
+    let body = '';
+    if (isGather) {
+      label = 'Get ready';
+      body = `
+        <h2 class="cook-title">Gather your ingredients</h2>
+        <p class="cook-sub">${servings ? `For ${servings} servings. ` : ''}Tap each one as you set it out.</p>
+        ${ingredientList(true)}
+      `;
+    } else if (isDone) {
+      label = 'Finished';
+      body = `
+        <div class="cook-done">
+          <div class="cook-done-mark" aria-hidden="true">&#10003;</div>
+          <h2 class="cook-title">All done!</h2>
+          <p class="cook-sub">Enjoy your ${this.esc(recipe.recipe_title || 'recipe')}.</p>
+        </div>
+      `;
+    } else {
+      label = `Step ${idx} of ${total}`;
+      body = `
+        <p class="cook-step-text">${this.esc(step.instruction)}</p>
+        ${recipe.ingredients.length ? `
+          <button type="button" onclick="UI.toggleCookIngredientsPanel()" class="cook-link">
+            ${this.cook.showIngredients ? 'Hide ingredients' : 'Show ingredients'}
+          </button>
+          ${this.cook.showIngredients ? ingredientList(false) : ''}
+        ` : ''}
+      `;
+    }
+
+    const first = recipe.ingredients.length ? 0 : 1;
+    el.innerHTML = `
+      <div class="cook-shell" role="dialog" aria-modal="true" aria-label="Cook mode">
+        <header class="cook-top">
+          <div class="min-w-0">
+            <p class="cook-recipe-name">${this.esc(recipe.recipe_title || 'Untitled Recipe')}</p>
+            <p class="cook-label">${label}${this.wakeLock ? ' · Screen stays on' : ''}</p>
+          </div>
+          <button type="button" onclick="UI.exitCookMode()" class="cook-exit" aria-label="Exit cook mode">Exit</button>
+        </header>
+        <div class="cook-progress" aria-hidden="true"><span style="width:${progress}%"></span></div>
+        <main class="cook-main">${body}</main>
+        <footer class="cook-footer"><div class="cook-nav">
+          <button type="button" onclick="UI.cookGo(-1)" class="btn-secondary cook-nav-btn" ${idx <= first ? 'disabled' : ''}>&larr; Back</button>
+          ${isDone
+            ? `<button type="button" onclick="UI.exitCookMode()" class="btn-main cook-nav-btn">Back to recipe</button>`
+            : `<button type="button" onclick="UI.cookGo(1)" class="btn-main cook-nav-btn">${isGather ? 'Start cooking' : idx === total ? 'Finish' : 'Next'} &rarr;</button>`}
+        </div></footer>
       </div>
     `;
   },
@@ -1895,8 +2625,92 @@ window.addEventListener('beforeunload', () => {
   StorageService.flushPendingSave();
 });
 
+/* =====================================================================
+ * LOGO INTRO: once the app is ready, fly the splash logo into the header
+ * ===================================================================== */
+const Splash = {
+  done: false,
+  MIN_MS: 2400, // let the whisk hop out and stir before the R heads to the header
+
+  wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  },
+
+  async finish() {
+    if (this.done) return;
+    this.done = true;
+    const splash = document.getElementById('splash');
+    if (!splash) return;
+    try { sessionStorage.setItem('recipme_intro_seen', '1'); } catch (e) {}
+
+    const logo = document.getElementById('splash-logo');
+    const elapsed = Date.now() - (window.__splashStart || Date.now());
+    await this.wait(Math.max(0, this.MIN_MS - elapsed));
+    if (!logo.complete) {
+      await new Promise(resolve => { logo.onload = resolve; logo.onerror = resolve; setTimeout(resolve, 1500); });
+    }
+
+    // The header logo that is showing right now (sign-in page or app header)
+    const target = Array.from(document.querySelectorAll('[data-brand-logo]'))
+      .find(el => el.offsetParent !== null && el.getBoundingClientRect().width > 0);
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reduceMotion || !target || !logo.animate) {
+      splash.classList.add('splash-fade');
+      setTimeout(() => splash.remove(), 450);
+      return;
+    }
+
+    // Whisk hops back into the R, then the R (now whole again) takes off
+    await UI.sendWhiskHome(splash.querySelector('.bowl-scene'));
+    logo.src = 'RecipME-R.png';
+    const whiskEl = document.getElementById('splash-whisk');
+    if (whiskEl) whiskEl.style.visibility = 'hidden';
+
+    splash.classList.add('splash-leaving');
+    const from = logo.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    // The R fills the middle 63% of the square header logo, so aim for exactly that spot
+    const R_SHARE = 0.633;
+    const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+    const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+    const scale = (to.width * R_SHARE) / from.width;
+    target.style.visibility = 'hidden';
+
+    // Arc up past the spot, then drop into place with a tiny overshoot
+    const flight = logo.animate([
+      { transform: 'translate(0px, 0px) scale(1) rotate(0deg)' },
+      { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - 36}px) scale(${(1 + scale) / 2}) rotate(-8deg)`, offset: 0.45 },
+      { transform: `translate(${dx}px, ${dy + 5}px) scale(${scale}) rotate(3deg)`, offset: 0.82 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0deg)` }
+    ], { duration: 780, easing: 'cubic-bezier(0.45, 0, 0.25, 1)', fill: 'forwards' });
+
+    try { await flight.finished; } catch (e) {}
+    // The square logo fades in around the R, then takes over
+    target.style.opacity = '0';
+    target.style.visibility = '';
+    target.style.transition = 'opacity 0.2s ease';
+    requestAnimationFrame(() => { target.style.opacity = '1'; });
+    await this.wait(200);
+    target.style.transition = '';
+    target.style.opacity = '';
+    target.classList.add('logo-land');
+    target.addEventListener('animationend', () => target.classList.remove('logo-land'), { once: true });
+    splash.remove();
+  }
+};
+
+async function startApp() {
+  setTimeout(() => Splash.finish(), 6000); // safety net if loading stalls
+  try {
+    await UI.init();
+  } finally {
+    Splash.finish();
+  }
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => UI.init());
+  document.addEventListener('DOMContentLoaded', startApp);
 } else {
-  UI.init();
+  startApp();
 }

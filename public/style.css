@@ -417,3 +417,518 @@ body.dark-mode .step-dragging {
   background-color: #2D221A;
   border-color: #EA580C;
 }
+
+/* ===== Scan a recipe ===== */
+.scan-progress {
+  height: 6px;
+  border-radius: 999px;
+  background-color: #F3E8DD;
+  overflow: hidden;
+}
+.scan-progress span {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: 999px;
+  background-color: #C2410C;
+  animation: scan-slide 1.4s ease-in-out infinite;
+}
+@keyframes scan-slide {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress span { animation: none; width: 100%; opacity: 0.6; }
+}
+
+.scan-review-note {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid #F2C9A8;
+  background-color: #FFF4EA;
+}
+.scan-review-note img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid #E7D3C2;
+  flex-shrink: 0;
+  cursor: zoom-in;
+}
+
+body.dark-mode .scan-progress { background-color: #443D37; }
+body.dark-mode .scan-progress span { background-color: #EA580C; }
+body.dark-mode .scan-review-note { background-color: #2D221A; border-color: #7C4A2A; }
+body.dark-mode .bg-stone-100 { background-color: #2A2520; }
+body.dark-mode .border-stone-200 { border-color: #443D37; }
+
+.scan-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background-color: #3F7D3A;
+  color: #FFFFFF;
+}
+
+/* ===== Serving size scaler ===== */
+.scaler {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 0 4px;
+}
+.scaler-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1.5px solid #D6CFC7;
+  border-radius: 999px;
+  background-color: #FFFFFF;
+  overflow: hidden;
+}
+.scaler-stepper button {
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+  line-height: 1;
+  color: #C2410C;
+}
+.scaler-stepper button:hover:not(:disabled) { background-color: #FFF4EA; }
+.scaler-stepper button:disabled { opacity: 0.3; cursor: default; }
+.scaler-stepper span {
+  min-width: 36px;
+  text-align: center;
+  font-weight: 700;
+  font-size: var(--body-size);
+}
+.scaler-chip {
+  min-width: 48px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.5px solid #D6CFC7;
+  background-color: #FFFFFF;
+  font-size: var(--small-size);
+  font-weight: 600;
+}
+.scaler-chip.selected {
+  background-color: #C2410C;
+  border-color: #C2410C;
+  color: #FFFFFF;
+}
+
+/* ===== Cook mode ===== */
+body.cook-mode-open { overflow: hidden; }
+.cook-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: #FBF7F2;
+  color: #1F2937;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+.cook-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px clamp(16px, 4vw, 40px);
+}
+.cook-recipe-name {
+  font-size: var(--small-size);
+  color: #6B7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cook-label {
+  font-size: var(--body-size);
+  font-weight: 700;
+  color: #C2410C;
+}
+.cook-exit {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1.5px solid #D6CFC7;
+  background-color: #FFFFFF;
+  font-size: var(--small-size);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.cook-progress {
+  height: 6px;
+  margin: 0 clamp(16px, 4vw, 40px);
+  border-radius: 999px;
+  background-color: #EDE4DA;
+  overflow: hidden;
+}
+.cook-progress span {
+  display: block;
+  height: 100%;
+  background-color: #C2410C;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+.cook-main {
+  flex: 1;
+  overflow-y: auto;
+  padding: clamp(24px, 6vh, 64px) clamp(20px, 6vw, 80px);
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+}
+.cook-step-text {
+  font-size: calc(var(--body-size) * 1.75);
+  line-height: 1.45;
+  font-weight: 500;
+}
+.cook-title {
+  font-size: calc(var(--heading-size) * 1.3);
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.cook-sub {
+  font-size: var(--body-size);
+  color: #6B7280;
+  margin-bottom: 20px;
+}
+.cook-link {
+  margin-top: 28px;
+  font-size: var(--body-size);
+  text-decoration: underline;
+  color: #C2410C;
+  min-height: 44px;
+}
+.cook-ingredients {
+  border-top: 1px solid #E3DAD0;
+  margin-top: 8px;
+}
+.cook-ingredients li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid #E3DAD0;
+  font-size: calc(var(--body-size) * 1.1);
+  padding: 12px 0;
+}
+.cook-ingredients li:has(.cook-check) { padding: 0; }
+.cook-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #C2410C;
+  flex-shrink: 0;
+}
+.cook-check {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+}
+.cook-box {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 2px solid #C9BFB4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+.cook-check.checked .cook-box { background-color: #3F7D3A; border-color: #3F7D3A; }
+.cook-check.checked span:last-child { color: #9CA3AF; text-decoration: line-through; }
+.cook-done {
+  text-align: center;
+  padding-top: 6vh;
+}
+.cook-done-mark {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 20px;
+  border-radius: 999px;
+  background-color: #3F7D3A;
+  color: #FFFFFF;
+  font-size: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cook-nav {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 12px;
+  padding: 16px clamp(16px, 4vw, 40px) 20px;
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+}
+.cook-footer { border-top: 1px solid #E3DAD0; }
+.cook-nav-btn { min-height: 56px; font-size: var(--body-size); }
+.cook-nav-btn:disabled { opacity: 0.4; pointer-events: none; }
+
+body.dark-mode .scaler-stepper,
+body.dark-mode .scaler-chip,
+body.dark-mode .cook-exit { background-color: #231F1C; border-color: #443D37; color: #F5EFE8; }
+body.dark-mode .scaler-stepper button { color: #FB923C; }
+body.dark-mode .scaler-stepper button:hover:not(:disabled) { background-color: #2D221A; }
+body.dark-mode .scaler-chip.selected { background-color: #EA580C; border-color: #EA580C; color: #FFFFFF; }
+body.dark-mode .cook-shell { background-color: #171412; color: #F5EFE8; }
+body.dark-mode .cook-recipe-name,
+body.dark-mode .cook-sub { color: #A8A29E; }
+body.dark-mode .cook-label,
+body.dark-mode .cook-link { color: #FB923C; }
+body.dark-mode .cook-progress { background-color: #2E2925; }
+body.dark-mode .cook-progress span,
+body.dark-mode .cook-dot { background-color: #EA580C; }
+body.dark-mode .cook-ingredients,
+body.dark-mode .cook-ingredients li,
+body.dark-mode .cook-footer { border-color: #35302B; }
+body.dark-mode .cook-box { border-color: #57504A; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cook-progress span { transition: none; }
+}
+
+/* ===== Bowl + whisk scene (logo intro and saving a new recipe) ===== */
+.bowl-scene {
+  position: relative;
+  width: 220px;
+  height: 200px;
+  margin: 0 auto;
+}
+.bowl-back, .bowl-front {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.bowl-clip {
+  position: absolute;
+  left: 0;
+  top: -40px;
+  width: 220px;
+  height: 172px; /* stops at the batter line, so the R looks like it sits in the bowl */
+  overflow: hidden;
+}
+.bowl-logo {
+  position: absolute;
+  left: 46px;
+  top: 64px;
+  width: 124px;
+  height: 123px; /* the standalone R, no square background */
+}
+/* the whisk from the logo, sitting exactly where it belongs on the R */
+.bowl-whisk-r {
+  position: absolute;
+  left: 63px;
+  top: 82px;
+  width: 72px;
+  height: 90px;
+  transform-origin: 50% 50%;
+}
+.bowl-splash {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background-color: #EFCF9E;
+  opacity: 0;
+}
+.bowl-splash.s1 { left: 58px;  top: 104px; }
+.bowl-splash.s2 { left: 150px; top: 100px; width: 7px; height: 7px; background-color: #F4DDB8; }
+.bowl-splash.s3 { left: 104px; top: 98px;  width: 6px; height: 6px; background-color: #C2410C; }
+
+/* whisking (Done overlay): the whisk hops out of the R, flips, and stirs */
+.bowl-scene.is-whisking .bowl-whisk-r {
+  animation: whisk-hop-out 0.5s cubic-bezier(0.3, 1.3, 0.5, 1) 0.15s forwards,
+             whisk-stir 0.8s ease-in-out 0.65s infinite;
+}
+.bowl-scene.is-whisking .bowl-logo  { animation: bowl-bob 0.8s ease-in-out 0.65s infinite; }
+.bowl-scene.is-whisking .bowl-splash { animation: bowl-splash 1.6s ease-out 0.7s infinite; }
+.bowl-scene.is-whisking .bowl-splash.s2 { animation-delay: 1.2s; }
+.bowl-scene.is-whisking .bowl-splash.s3 { animation-delay: 1.7s; }
+/* going home: the whisk hops back into the R */
+.bowl-scene.whisk-home .bowl-whisk-r { animation: whisk-hop-home 0.45s ease-in-out forwards; }
+.bowl-scene.whisk-home .bowl-logo,
+.bowl-scene.whisk-home .bowl-splash { animation: none; }
+
+@keyframes whisk-hop-out {
+  0%   { transform: translate(0px, 0px) rotate(0deg); }
+  45%  { transform: translate(40px, -58px) rotate(80deg); }
+  100% { transform: translate(58px, 19px) rotate(150deg); }
+}
+@keyframes whisk-stir {
+  0%, 100% { transform: translate(58px, 19px) rotate(150deg); }
+  50%      { transform: translate(82px, 22px) rotate(176deg); }
+}
+@keyframes whisk-hop-home {
+  0%   { transform: translate(70px, 20px) rotate(163deg); }
+  55%  { transform: translate(36px, -52px) rotate(70deg); }
+  100% { transform: translate(0px, 0px) rotate(0deg); }
+}
+@keyframes bowl-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50%      { transform: translateY(3px) rotate(-2deg); }
+}
+@keyframes bowl-splash {
+  0%   { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  25%  { opacity: 1; transform: translate(-4px, -16px) scale(1); }
+  60%  { opacity: 0; transform: translate(-8px, -6px) scale(0.6); }
+  100% { opacity: 0; }
+}
+
+/* ===== Logo intro (splash) ===== */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #FBF7F2;
+  transition: background-color 0.45s ease, opacity 0.45s ease;
+}
+#splash.splash-dark { background-color: #171412; }
+.splash-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+/* entrance: bowl drops in, whisk dips in, the R pops up into the bowl */
+#splash .bowl-back,
+#splash .bowl-front { animation: bowl-drop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+#splash .bowl-logo {
+  animation: bowl-rise 0.75s cubic-bezier(0.34, 1.56, 0.64, 1) 0.3s both,
+             bowl-bob 0.8s ease-in-out 1.6s infinite;
+}
+#splash .bowl-whisk-r {
+  animation: bowl-rise 0.75s cubic-bezier(0.34, 1.56, 0.64, 1) 0.3s both,
+             whisk-hop-out 0.5s cubic-bezier(0.3, 1.3, 0.5, 1) 1.1s forwards,
+             whisk-stir 0.8s ease-in-out 1.6s infinite;
+}
+#splash .bowl-scene.whisk-home .bowl-whisk-r { animation: whisk-hop-home 0.45s ease-in-out forwards; }
+#splash .bowl-scene.whisk-home .bowl-logo { animation: none; }
+#splash .bowl-scene.whisk-home .bowl-splash { animation: none; opacity: 0; }
+#splash .bowl-splash { animation: bowl-splash 1.6s ease-out 1.65s infinite; }
+#splash .bowl-splash.s2 { animation-delay: 2.15s; }
+#splash .bowl-splash.s3 { animation-delay: 2.6s; }
+@keyframes bowl-drop {
+  0%   { opacity: 0; transform: translateY(40px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes bowl-rise {
+  0%   { transform: translateY(125px) rotate(-6deg); }
+  70%  { transform: translateY(-10px) rotate(3deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+}
+.splash-word {
+  margin-top: 18px;
+  font-family: Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #1F2937;
+  animation: splash-rise 0.6s ease-out 0.6s both;
+}
+.splash-tag {
+  margin-top: 4px;
+  font-family: Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: 14px;
+  color: #6B7280;
+  animation: splash-rise 0.6s ease-out 0.75s both;
+}
+#splash.splash-dark .splash-word { color: #F5EFE8; }
+#splash.splash-dark .splash-tag { color: #A8A29E; }
+@keyframes splash-rise {
+  0%   { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+/* leaving: the R hops out of the bowl and flies to the header; everything else fades */
+#splash.splash-leaving { background-color: transparent; }
+#splash.splash-leaving .bowl-clip { overflow: visible; }
+#splash.splash-leaving .bowl-logo { animation: none; z-index: 2; }
+#splash.splash-leaving .bowl-back,
+#splash.splash-leaving .bowl-front,
+#splash.splash-leaving .bowl-whisk-r,
+#splash.splash-leaving .bowl-splash,
+#splash.splash-leaving .splash-word,
+#splash.splash-leaving .splash-tag {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+#splash.splash-fade { opacity: 0; }
+
+/* little squish when the real header logo takes over */
+.logo-land { animation: logo-land 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes logo-land {
+  0%   { transform: scale(1.12, 0.9); }
+  100% { transform: scale(1, 1); }
+}
+
+/* ===== Saving a new recipe (after Done) ===== */
+#whisk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(251, 247, 242, 0.88);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: splash-rise 0.2s ease-out both;
+}
+#whisk-overlay.hidden { display: none; }
+.whisk-card {
+  text-align: center;
+  padding: 28px 32px 30px;
+}
+.whisk-card .bowl-scene { transform: scale(0.8); margin-bottom: -18px; }
+.whisk-text {
+  font-family: Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: var(--heading-size);
+  font-weight: 600;
+  color: #1F2937;
+}
+.whisk-text.is-saved { color: #3F7D3A; }
+body.dark-mode #whisk-overlay { background-color: rgba(23, 20, 18, 0.9); }
+body.dark-mode .whisk-text { color: #F5EFE8; }
+body.dark-mode .whisk-text.is-saved { color: #7BC274; }
+
+@media (prefers-reduced-motion: reduce) {
+  #splash .bowl-back, #splash .bowl-front, #splash .bowl-logo, #splash .bowl-whisk-r,
+  .bowl-scene.is-whisking .bowl-whisk-r, .bowl-scene.is-whisking .bowl-logo,
+  .bowl-scene.whisk-home .bowl-whisk-r, #splash .bowl-scene.whisk-home .bowl-whisk-r,
+  .splash-word, .splash-tag { animation: splash-rise 0.3s ease-out both; }
+  .bowl-splash, #splash .bowl-splash { display: none; }
+  .logo-land { animation: none; }
+}
+
+/* ===== Presenter tag (editing an original demo notebook) ===== */
+.presenter-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #3F7D3A;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}

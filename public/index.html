@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RecipME — Personal Recipe Notebook</title>
-  <link rel="icon" type="image/jpeg" href="RecipME Logo.jpg">
+  <link rel="icon" type="image/jpeg" href="RecipME-Logo-small.jpg">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -22,15 +22,54 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body class="min-h-screen flex flex-col bg-cream text-ink">
+
+  <!-- LOGO INTRO: plays once per visit while the app loads, then the logo lands in the header -->
+  <div id="splash" aria-hidden="true">
+    <div class="splash-stage">
+      <div class="bowl-scene">
+        <svg class="bowl-back" viewBox="0 0 220 200" aria-hidden="true">
+          <ellipse cx="110" cy="124" rx="100" ry="20" fill="#F4DDB8" stroke="#C2410C" stroke-width="6"/>
+          <ellipse cx="110" cy="126" rx="86" ry="13" fill="#EFCF9E"/>
+        </svg>
+        <div class="bowl-clip">
+          <img id="splash-logo" class="bowl-logo" src="RecipME-R-nowhisk.png" alt="">
+          <img id="splash-whisk" class="bowl-whisk-r" src="RecipME-whisk.png" alt="">
+        </div>
+        <svg class="bowl-front" viewBox="0 0 220 200" aria-hidden="true">
+          <ellipse cx="110" cy="196" rx="42" ry="6" fill="#9A3412"/>
+          <path d="M10 124 A100 20 0 0 0 210 124 Q 206 192 110 196 Q 14 192 10 124 Z" fill="#C2410C"/>
+          <path d="M10 124 A100 20 0 0 0 210 124" fill="none" stroke="#9A3412" stroke-width="3"/>
+          <path d="M34 156 Q 110 178 186 156" fill="none" stroke="#F6D9BC" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+        </svg>
+        <span class="bowl-splash s1"></span>
+        <span class="bowl-splash s2"></span>
+        <span class="bowl-splash s3"></span>
+      </div>
+      <p class="splash-word">RecipME</p>
+      <p class="splash-tag">Personal Recipe Notebook</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var splash = document.getElementById('splash');
+      try {
+        if (sessionStorage.getItem('recipme_intro_seen')) { splash.remove(); return; }
+        var prefs = JSON.parse(localStorage.getItem('recipme_ui_prefs_v1') || '{}');
+        if (prefs.darkModeEnabled) splash.classList.add('splash-dark');
+      } catch (e) {}
+      window.__splashStart = Date.now();
+      (new Image()).src = 'RecipME-R.png'; // full R (with whisk) for the flight to the header
+    })();
+  </script>
 
   <!-- INITIAL ENTRY SCREEN -->
   <section id="login-screen" class="min-h-screen flex flex-col justify-between bg-cream px-4 py-8 sm:py-12">
     <div class="web-container flex items-center justify-between">
       <div class="flex items-center gap-3">
-        <img src="RecipME Logo.jpg" alt="RecipME Logo" class="w-11 h-11 rounded-xl object-cover shadow-sm border border-stone-200/80">
+        <img src="RecipME-Logo-small.jpg" alt="RecipME Logo" data-brand-logo class="w-11 h-11 rounded-xl object-cover shadow-sm border border-stone-200/80">
         <div>
           <span class="font-bold text-2xl tracking-tight text-ink block leading-none">RecipME</span>
           <span class="text-xs text-muted block mt-1">Personal Recipe Notebook</span>
@@ -68,16 +107,26 @@
               Start Cooking
             </button>
             <p class="text-small text-center">
-              Creates a private 24-hour live database notebook just for you.
+              Opens your own private notebook with a few of our family recipes to explore. It lasts 24 hours.
             </p>
           </form>
+        </div>
 
-          <div class="relative flex py-1 items-center">
-            <div class="flex-grow border-t border-stone-300/80"></div>
-            <span class="shrink mx-3 text-small">or explore a prepopulated kitchen</span>
-            <div class="flex-grow border-t border-stone-300/80"></div>
+        <!-- PRESENTER LOGIN: team password opens the real demo notebooks for editing -->
+        <div class="text-center">
+          <button type="button" id="presenter-toggle" onclick="UI.togglePresenterLogin()" aria-expanded="false" aria-controls="presenter-panel"
+                  class="text-small underline hover:text-ink min-h-[44px] px-2">
+            Presenter login
+          </button>
+        </div>
+        <div id="presenter-panel" class="hidden bg-white/95 rounded-2xl p-5 sm:p-6 shadow-sm border border-stone-300/90 space-y-4">
+          <div>
+            <label for="presenter-password" class="text-small block mb-1.5 font-medium">Team password</label>
+            <input type="password" id="presenter-password" class="recipme-input" autocomplete="current-password"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();UI.handlePrepopulatedLogin('demo_presenter_1');}">
           </div>
-
+          <div id="presenter-status" class="text-small hidden"></div>
+          <p class="text-small">Open a demo notebook. Changes here are saved for everyone, and new visitors start with the Demo Day Host recipes.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button type="button" onclick="UI.handlePrepopulatedLogin('demo_presenter_1')" class="btn-secondary !min-h-[46px] !text-sm font-semibold">
               Demo Day Host
@@ -102,7 +151,7 @@
     <header class="sticky top-0 z-40 bg-cream/95 backdrop-blur border-b border-stone-300/80">
       <div class="web-container px-4 sm:px-8 lg:px-12 py-3 sm:py-0 sm:h-20 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
         <button onclick="UI.switchTab('recipes')" class="flex items-center gap-2.5 sm:gap-3 text-left focus:outline-none group shrink-0">
-          <img src="RecipME Logo.jpg" alt="RecipME Logo" class="w-10 h-10 sm:w-11 sm:h-11 rounded-xl object-cover shadow-sm border border-stone-200/80 group-hover:opacity-95 transition">
+          <img src="RecipME-Logo-small.jpg" alt="RecipME Logo" data-brand-logo class="w-10 h-10 sm:w-11 sm:h-11 rounded-xl object-cover shadow-sm border border-stone-200/80 group-hover:opacity-95 transition">
           <div>
             <span class="font-bold text-xl sm:text-2xl tracking-tight text-ink block leading-none">RecipME</span>
             <span class="text-xs text-muted hidden md:block mt-1">Personal Recipe Notebook</span>
@@ -112,6 +161,13 @@
         <div class="flex items-center gap-1.5 sm:gap-3 md:gap-4 flex-wrap justify-end">
           <button onclick="UI.startNewBlankRecipe()" class="btn-main !min-h-[40px] sm:!min-h-[42px] !py-1.5 sm:!py-2 !px-3.5 sm:!px-4 !text-sm sm:!text-base hidden sm:inline-flex">
             + New recipe
+          </button>
+          <button onclick="UI.openScanPicker()" class="btn-secondary !min-h-[40px] sm:!min-h-[42px] !py-1.5 sm:!py-2 !px-3.5 sm:!px-4 !text-sm sm:!text-base hidden sm:inline-flex" title="Turn a photo of a handwritten recipe into a recipe">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+            Scan recipe
           </button>
 
           <nav class="flex items-center gap-1 sm:gap-2">
@@ -246,6 +302,53 @@
     </div>
   </div>
 
-  <script src="script.js?v=12"></script>
+  <!-- SAVING A NEW RECIPE: whisking bowl shown after Done -->
+  <div id="whisk-overlay" class="hidden" role="status" aria-live="polite">
+    <div class="whisk-card">
+      <div id="whisk-overlay-scene"></div>
+      <p id="whisk-overlay-text" class="whisk-text">Saving your recipe…</p>
+    </div>
+  </div>
+
+  <!-- COOK MODE (full screen, filled in by script.js) -->
+  <div id="cook-mode" class="hidden fixed inset-0 z-[60]"></div>
+
+  <!-- SCAN A RECIPE: hidden photo picker (phones offer Take Photo or Photo Library) -->
+  <input id="scan-recipe-input" type="file" accept="image/*" class="hidden" onchange="UI.handleScanPhotoChosen(event)">
+
+  <!-- SCAN A RECIPE MODAL -->
+  <div id="scan-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-[440px] w-full p-6 shadow-xl border border-gray-200">
+      <h3 id="scan-modal-title" class="text-heading mb-1">Reading your recipe</h3>
+      <p id="scan-modal-desc" class="text-body text-muted mb-4">
+        This usually takes 10 to 20 seconds.
+      </p>
+      <div class="rounded-xl overflow-hidden border border-stone-200 bg-stone-100 mb-4">
+        <img id="scan-modal-preview" alt="Photo of the recipe being scanned" class="w-full max-h-64 object-contain">
+      </div>
+      <div id="scan-modal-progress" class="scan-progress mb-5" aria-hidden="true"><span></span></div>
+      <div id="scan-modal-choice" class="hidden flex flex-col items-stretch gap-3 mb-3">
+        <button type="button" onclick="UI.chooseScanVersion('english')" class="btn-main w-full">
+          Translate to English
+        </button>
+        <button id="scan-choice-keep" type="button" onclick="UI.chooseScanVersion('original')" class="btn-secondary w-full">
+          Keep it in Spanish
+        </button>
+      </div>
+      <div id="scan-modal-actions" class="hidden flex flex-col sm:flex-row items-stretch gap-3 mb-3">
+        <button type="button" onclick="UI.closeScanModal(); UI.startNewBlankRecipe()" class="btn-secondary flex-1">
+          Type it in instead
+        </button>
+        <button type="button" onclick="UI.openScanPicker()" class="btn-main flex-1">
+          Try another photo
+        </button>
+      </div>
+      <button id="scan-modal-cancel" type="button" onclick="UI.cancelScan()" class="btn-secondary w-full">
+        Cancel
+      </button>
+    </div>
+  </div>
+
+  <script src="script.js?v=17"></script>
 </body>
 </html>

@@ -20,6 +20,11 @@
     }
   ],
 
+  // Workers AI: reads photos of handwritten recipes for the "Scan a recipe" feature
+  "ai": {
+    "binding": "AI"
+  },
+
   // Run hourly cleanup to delete expired 24-hour guest sessions
   "triggers": {
     "crons": ["0 * * * *"]

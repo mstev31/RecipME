@@ -220,10 +220,193 @@ async function saveGuestState(db, guestId, payload) {
   await db.batch(stmts);
 }
 
+// The notebook every new visitor starts with (Honey Chipotle Chicken, gumbo, cookies, photos)
+const STARTER_NOTEBOOK_ID = 'demo_presenter_1';
+
+// Copy every idea, recipe, step, ingredient and tag from one notebook into another
+function copyNotebookStatements(db, sourceId, targetId) {
+  const copyRows = (table, columns) =>
+    db.prepare(`INSERT INTO ${table} (guest_id, ${columns}) SELECT ?, ${columns} FROM ${table} WHERE guest_id = ?`)
+      .bind(targetId, sourceId);
+  // Parents before children so foreign keys are satisfied
+  return [
+    copyRows('tag', 'tag_id, tag_name, is_preset'),
+    copyRows('idea', 'idea_id, idea_title, idea_note, created_at, updated_at'),
+    copyRows('recipe', 'recipe_id, source_idea_id, recipe_title, description, prep_time_min, cook_time_min, servings, difficulty, personal_notes, photo_path, created_at, updated_at'),
+    copyRows('ingredient', 'ingredient_id, ingredient_name'),
+    copyRows('step', 'step_id, recipe_id, step_number, instruction'),
+    copyRows('recipe_ingredient', 'recipe_id, ingredient_id, quantity, unit, line_order'),
+    copyRows('recipe_tag', 'recipe_id, tag_id')
+  ];
+}
+
+// Presenter sessions: a second HttpOnly cookie proves the team password was entered for this notebook
+const PRESENTER_COOKIE = 'recipme_presenter';
+
+function getAdminKey(env) {
+  return env.ADMIN_KEY || 'LSU4125';
+}
+
+async function presenterToken(env, guestId) {
+  const data = new TextEncoder().encode(`${getAdminKey(env)}:presenter:${guestId}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function isPresenterFor(request, env, guestId) {
+  const provided = getCookie(request, PRESENTER_COOKIE);
+  if (!provided) return false;
+  return provided === await presenterToken(env, guestId);
+}
+
+function buildPresenterCookie(token, requestUrl, clear = false) {
+  const isHttps = new URL(requestUrl).protocol === 'https:';
+  const attrs = [
+    `${PRESENTER_COOKIE}=${clear ? '' : token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    clear ? 'Max-Age=0' : `Max-Age=${SESSION_MAX_AGE_SEC}`
+  ];
+  if (isHttps) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
 async function cleanupExpiredGuests(db) {
   await db
     .prepare("DELETE FROM guests WHERE is_prepopulated = 0 AND expires_at IS NOT NULL AND expires_at <= datetime('now')")
     .run();
+}
+
+
+// =====================================================================
+// SCAN A RECIPE: read a photo of a handwritten recipe with Workers AI
+// =====================================================================
+const SCAN_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
+const SCAN_MAX_IMAGE_CHARS = 6 * 1024 * 1024; // ~4.5 MB image after base64
+
+const SCAN_PROMPT = `You are reading a photo of a recipe, usually handwritten on a recipe card or notebook page.
+Do not invent ingredients, steps, or amounts that are not on the page.
+If a word is hard to read, make your best guess and put [?] right after it.
+
+Reply with ONLY a JSON object, no other text, in exactly this shape:
+{
+  "found_recipe": true,
+  "original_language": "the language the card is written in, like English or Spanish",
+  "original": {
+    "title": "recipe name as written, or empty string",
+    "description": "any short note about the dish written on the page, or empty string",
+    "ingredients": ["one ingredient per item, amount first, copied as written"],
+    "steps": ["one instruction per item, in order, without the step number"]
+  },
+  "english": null,
+  "prep_time_min": null,
+  "cook_time_min": null,
+  "servings": null
+}
+
+Rules for "original":
+- Copy the words in the language they are written in. Do not translate.
+- Write amounts as plain numbers: 1.5 instead of 1 1/2, 0.5 or 1/2 instead of a fraction symbol.
+
+Rules for "english":
+- If the card is already in English, set "english" to null.
+- If the card is in another language (or mixes languages, like Spanish and English), fill "english" with the same four fields translated into natural American English.
+- Use English units: cup, Tbsp, tsp, oz, lb, g, ml (for example taza = cup, cucharada = Tbsp, cucharadita = tsp).
+- Write number words as digits (uno = 1, dos = 2, media = 0.5).
+- Fix obvious misspellings while translating (for example "asukar" = sugar).
+- Keep a traditional dish name in its original language when it is a known dish name (for example Arroz con Pollo, Tres Leches).
+
+Use null for times and servings unless they are written on the page. Times are whole minutes.
+If the photo does not show a recipe, reply {"found_recipe": false}.`;
+
+function extractJsonObject(text) {
+  if (!text) return null;
+  if (typeof text === 'object') return text;
+  const clean = String(text).replace(/```json|```/gi, '').trim();
+  const start = clean.indexOf('{');
+  const end = clean.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    return JSON.parse(clean.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function toCleanString(value, maxLen) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function toCleanList(value, maxItems, maxLen) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(item => toCleanString(item, maxLen).replace(/^(step\s*)?\d+[.):]\s*/i, ''))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function toWholeNumberOrNull(value, max) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n > 0 && n <= max ? n : null;
+}
+
+function cleanScanVersion(version) {
+  if (!version || typeof version !== 'object') return null;
+  const cleaned = {
+    title: toCleanString(version.title, 120),
+    description: toCleanString(version.description, 600),
+    ingredients: toCleanList(version.ingredients, 60, 160),
+    steps: toCleanList(version.steps, 60, 600)
+  };
+  if (!cleaned.title && cleaned.ingredients.length === 0 && cleaned.steps.length === 0) return null;
+  return cleaned;
+}
+
+// Returns { recipe, translation } where translation is the English version (or null if the card is English)
+async function scanRecipePhoto(env, imageDataUrl) {
+  const aiResult = await env.AI.run(SCAN_MODEL, {
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: SCAN_PROMPT },
+          { type: 'image_url', image_url: { url: imageDataUrl } }
+        ]
+      }
+    ],
+    max_tokens: 4096,
+    temperature: 0.1
+  });
+
+  // Workers AI usually returns { response: "..." }; handle other shapes too
+  const raw =
+    (aiResult && aiResult.response) ??
+    (aiResult && aiResult.choices && aiResult.choices[0] && aiResult.choices[0].message && aiResult.choices[0].message.content) ??
+    aiResult;
+
+  const parsed = extractJsonObject(raw);
+  if (!parsed || parsed.found_recipe === false) return null;
+
+  // Accept the older flat shape too, in case the model skips the "original" wrapper
+  const original = cleanScanVersion(parsed.original || parsed);
+  if (!original) return null;
+
+  const language = toCleanString(parsed.original_language, 30).replace(/[^A-Za-zÀ-ÿ\s-]/g, '') || 'English';
+  const isEnglish = /^english$/i.test(language);
+  const english = isEnglish ? null : cleanScanVersion(parsed.english);
+
+  const shared = {
+    prep_time_min: toWholeNumberOrNull(parsed.prep_time_min, 1440),
+    cook_time_min: toWholeNumberOrNull(parsed.cook_time_min, 1440),
+    servings: toWholeNumberOrNull(parsed.servings, 100),
+    original_language: language
+  };
+
+  return {
+    recipe: { ...original, ...shared },
+    translation: english ? { ...english, ...shared } : null
+  };
 }
 
 export default {
@@ -255,12 +438,17 @@ export default {
           ).bind(guestId, rawName, badgeColor, nowIso)
         ];
 
-        // Seed preset tags so the judge can filter and tag recipes right away
-        for (const t of BASE_TAGS) {
-          stmts.push(
-            env.DB.prepare('INSERT INTO tag (guest_id, tag_id, tag_name, is_preset) VALUES (?, ?, ?, ?)')
-              .bind(guestId, t.tag_id, t.tag_name, t.is_preset)
-          );
+        // Start every visitor with the sample recipes; fall back to preset tags if the starter notebook is missing
+        const starter = await getGuestById(env.DB, STARTER_NOTEBOOK_ID);
+        if (starter) {
+          stmts.push(...copyNotebookStatements(env.DB, STARTER_NOTEBOOK_ID, guestId));
+        } else {
+          for (const t of BASE_TAGS) {
+            stmts.push(
+              env.DB.prepare('INSERT INTO tag (guest_id, tag_id, tag_name, is_preset) VALUES (?, ?, ?, ?)')
+                .bind(guestId, t.tag_id, t.tag_name, t.is_preset)
+            );
+          }
         }
 
         await env.DB.batch(stmts);
@@ -275,38 +463,38 @@ export default {
         );
       }
 
-      // 2. POST /api/demo-login — Sign into one of the prepopulated presenter accounts
+      // 2. POST /api/demo-login — Presenter login: team password opens the real demo notebook for editing
       if (path === '/api/demo-login' && request.method === 'POST') {
         const body = await request.json().catch(() => ({}));
+        if (String(body.key || '') !== getAdminKey(env)) {
+          return jsonResponse({ error: 'That password is not right.' }, 403);
+        }
         const accountId = body.accountId === 'demo_presenter_2' ? 'demo_presenter_2' : 'demo_presenter_1';
         const guest = await getGuestById(env.DB, accountId);
-
         if (!guest) {
           return jsonResponse({ error: 'Prepopulated demo account not found. Did you run schema.sql?' }, 404);
         }
-
         const state = await loadGuestState(env.DB, accountId);
-        return jsonResponse(
-          { user: guest, db: state },
-          200,
-          { 'Set-Cookie': buildSessionCookie(accountId, request.url) }
-        );
+        const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        headers.append('Set-Cookie', buildSessionCookie(accountId, request.url));
+        headers.append('Set-Cookie', buildPresenterCookie(await presenterToken(env, accountId), request.url));
+        return new Response(JSON.stringify({ user: guest, db: state }), { status: 200, headers });
       }
 
       // 3. POST /api/logout — Clear session cookie
       if (path === '/api/logout' && request.method === 'POST') {
-        return jsonResponse(
-          { ok: true },
-          200,
-          { 'Set-Cookie': buildSessionCookie('', request.url, true) }
-        );
+        const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        headers.append('Set-Cookie', buildSessionCookie('', request.url, true));
+        headers.append('Set-Cookie', buildPresenterCookie('', request.url, true));
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
       }
 
       // 4. GET /api/state — Load active guest's profile and isolated D1 data
       if (path === '/api/state' && request.method === 'GET') {
         const guestId = getCookie(request, COOKIE_NAME);
         const guest = await getGuestById(env.DB, guestId);
-        if (!guest) {
+        if (!guest || (guest.is_prepopulated && !(await isPresenterFor(request, env, guest.guest_id)))) {
+          // Original demo notebooks open only after the presenter password
           return jsonResponse({ authenticated: false }, 401);
         }
         const state = await loadGuestState(env.DB, guest.guest_id);
@@ -320,6 +508,9 @@ export default {
         if (!guest) {
           return jsonResponse({ error: 'Session expired. Please enter your name again.' }, 401);
         }
+        if (guest.is_prepopulated && !(await isPresenterFor(request, env, guest.guest_id))) {
+          return jsonResponse({ error: 'Only presenters can change the original demo notebooks.' }, 403);
+        }
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== 'object') {
           return jsonResponse({ error: 'Invalid JSON payload.' }, 400);
@@ -328,10 +519,44 @@ export default {
         return jsonResponse({ ok: true, saved_at: new Date().toISOString() });
       }
 
-      // 6. GET /api/admin/overview — Live Demo Day dashboard data across all guests
+      // 6. POST /api/scan-recipe — Read a photo of a handwritten recipe with Workers AI
+      if (path === '/api/scan-recipe' && request.method === 'POST') {
+        const guestId = getCookie(request, COOKIE_NAME);
+        const guest = await getGuestById(env.DB, guestId);
+        if (!guest) {
+          return jsonResponse({ error: 'Session expired. Please enter your name again.' }, 401);
+        }
+        if (!env.AI) {
+          return jsonResponse({ error: 'Recipe scanning is not set up yet. Add the "ai" binding in wrangler.jsonc and redeploy.' }, 503);
+        }
+
+        const body = await request.json().catch(() => ({}));
+        const image = String(body.image || '');
+        if (!/^data:image\/(jpeg|png|webp);base64,/.test(image)) {
+          return jsonResponse({ error: 'That file is not a photo. Choose a JPG or PNG picture of the recipe.' }, 400);
+        }
+        if (image.length > SCAN_MAX_IMAGE_CHARS) {
+          return jsonResponse({ error: 'That photo is too large. Try a smaller picture.' }, 413);
+        }
+
+        let result = null;
+        try {
+          result = await scanRecipePhoto(env, image);
+        } catch (err) {
+          console.error('scan-recipe AI error:', err);
+          return jsonResponse({ error: 'The recipe reader is busy right now. Wait a moment and try again.' }, 502);
+        }
+
+        if (!result) {
+          return jsonResponse({ error: 'No recipe found in that photo. Try a closer, brighter picture with the whole card in view.' }, 422);
+        }
+        return jsonResponse(result);
+      }
+
+      // 7. GET /api/admin/overview — Live Demo Day dashboard data across all guests
       if (path === '/api/admin/overview' && request.method === 'GET') {
         const providedKey = request.headers.get('X-Admin-Key') || url.searchParams.get('key') || '';
-        const expectedKey = env.ADMIN_KEY || 'LSU4125';
+        const expectedKey = getAdminKey(env);
         if (providedKey !== expectedKey) {
           return jsonResponse({ error: 'Invalid admin passcode.' }, 403);
         }
